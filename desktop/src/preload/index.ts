@@ -7,8 +7,9 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AgentEvent,
   AgentId,
-  DeviceLinkState,
   AgentRunRequest,
+  AgentStatus,
+  DeviceLinkState,
   AppSettings,
   Backlink,
   BacklinkRef,
@@ -160,6 +161,7 @@ export const api = {
   /** Claude Code, Antigravity and Fairy, working on the vault (main/agents.ts). */
   agent: {
     available: (): Promise<Record<AgentId, boolean>> => ipcRenderer.invoke('agent:available'),
+    status: (): Promise<AgentStatus> => ipcRenderer.invoke('agent:status'),
     run: (req: AgentRunRequest): Promise<void> => ipcRenderer.invoke('agent:run', req),
     stop: (runId: string): Promise<void> => ipcRenderer.invoke('agent:stop', runId),
     onEvent: (fn: (runId: string, event: AgentEvent) => void): Unsubscribe => on('agent:event', fn),

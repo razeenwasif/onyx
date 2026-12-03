@@ -99,10 +99,14 @@ cp -R "$APP_BUILD_DIR" "$DEST_APP"
 echo "Clearing quarantine attributes..."
 xattr -cr "$DEST_APP" 2>/dev/null || true
 xattr -dr com.apple.quarantine "$DEST_APP" 2>/dev/null || true
-# Seal the whole bundle with an ad-hoc signature. The packager signs nothing
-# for local builds (see "identity" in package.json), which leaves only the
-# Electron binary's own signature and an unsealed bundle.
-codesign --force --deep --sign - "$DEST_APP" >/dev/null 2>&1 || true
+# Seal the bundle with a stable signing identity when one is available so macOS
+# Keychain trusts Electron Safe Storage across rebuilds; fall back to ad-hoc.
+SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1 || true)"
+if [[ -z "$SIGN_ID" ]]; then
+  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n 1 || true)"
+fi
+echo "Signing app bundle (${SIGN_ID:-ad-hoc})..."
+codesign --force --deep --timestamp=none --sign "${SIGN_ID:--}" "$DEST_APP"
 touch "$DEST_APP"
 
 # Link CLI

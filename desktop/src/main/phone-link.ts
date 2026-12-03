@@ -63,8 +63,16 @@ export function tailscaleAddress(interfaces = networkInterfaces): string {
   return ''
 }
 
+/** macOS's Tailscale.app binary only enters CLI mode when TERM is set; Finder/Dock launches leave it unset. */
+export const tailscaleEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
+  env.TERM ? env : { ...env, TERM: 'dumb' }
+
 const run = (command: string, args: string[]): Promise<string> =>
-  new Promise((resolve) => execFile(command, args, { timeout: 5000 }, (error, stdout) => resolve(error ? '' : String(stdout))))
+  new Promise((resolve) =>
+    execFile(command, args, { timeout: 5000, env: tailscaleEnv() }, (error, stdout) =>
+      resolve(error ? '' : String(stdout)),
+    ),
+  )
 
 /** iOS lets an app trust a certificate for a domain, not an address, so devices connect by this name. */
 export async function tailscaleName(command = run): Promise<string> {
@@ -149,6 +157,7 @@ export interface LinkAbout {
   name: string
   vault: string
   agents: Record<AgentId, boolean>
+  fairyReason?: string
   defaultAgent: AgentId
   allowEdits: boolean
 }

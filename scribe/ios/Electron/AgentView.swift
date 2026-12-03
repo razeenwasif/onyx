@@ -212,8 +212,9 @@ private struct AgentConversation: View {
                 Text(problem).foregroundStyle(Color(uiColor: EV.warning))
                 Button("Try again") { Task { await link.refresh() } }
             } else if link.about != nil && !available {
-                Text(link.agent == "fairy" ? "Fairy isn’t running on your Mac. Open her there, then try again." : "\(AgentLink.name(of: link.agent)) isn’t installed on your Mac.")
+                Text(link.agent == "fairy" ? (link.about?.fairyReason ?? "Fairy isn’t running on your Mac. Open her there, then try again.") : "\(AgentLink.name(of: link.agent)) isn’t installed on your Mac.")
                     .foregroundStyle(Color(uiColor: EV.warning))
+                Button("Try again") { Task { await link.refresh() } }
             }
             ForEach(Self.suggestions, id: \.self) { s in
                 Button {
@@ -334,7 +335,7 @@ private struct TurnView: View {
                 if turn.running {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text(turn.parts.isEmpty ? "Starting…" : "Working…").font(.footnote).foregroundStyle(Color(uiColor: EV.fgSubtle))
+                        Text(turn.thinking ? "Thinking…" : turn.parts.isEmpty ? "Starting…" : "Working…").font(.footnote).foregroundStyle(Color(uiColor: EV.fgSubtle))
                     }
                 }
                 if let error = turn.error {

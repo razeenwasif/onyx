@@ -46,6 +46,8 @@ interface AgentState {
   turns: Turn[]
   runId: string | null
   available: Record<AgentId, boolean> | null
+  fairyReason: string | null
+  fairyRemote: boolean
   /** The pane at the far right of the window, and its width. */
   open: boolean
   width: number
@@ -53,6 +55,7 @@ interface AgentState {
   toggle(open?: boolean): void
   setWidth(width: number): void
   setAgent(agent: AgentId): void
+  refreshAvailable(): Promise<void>
   send(prompt: string, notePath: string | null): void
   stop(): void
   reset(): void
@@ -90,6 +93,8 @@ export const useAgent = create<AgentState>((set, get) => ({
   turns: [],
   runId: null,
   available: null,
+  fairyReason: null,
+  fairyRemote: false,
   open: readPane().open,
   width: readPane().width,
 
@@ -105,6 +110,7 @@ export const useAgent = create<AgentState>((set, get) => ({
         st.toggleRight()
         contextFolded = true
       }
+      void get().refreshAvailable()
     } else if (contextFolded) {
       contextFolded = false
       if (!st.panelOpen('right')) st.toggleRight()
@@ -121,6 +127,33 @@ export const useAgent = create<AgentState>((set, get) => ({
 
   setAgent(agent) {
     set({ agent })
+    if (agent === 'fairy') void get().refreshAvailable()
+  },
+
+  async refreshAvailable() {
+    const wasNull = get().available === null
+    try {
+      const status = window.onyx.agent.status
+        ? await window.onyx.agent.status()
+        : { available: await window.onyx.agent.available(), fairy: { available: false } }
+      const available = status.available
+      const patch: Partial<AgentState> = {
+        available,
+        fairyReason: status.fairy?.available ? null : (status.fairy?.reason ?? null),
+        fairyRemote: Boolean(status.fairy?.remote),
+      }
+      if (wasNull) {
+        const preferred = useStore.getState().settings?.agents?.default
+        if (preferred && available[preferred]) patch.agent = preferred
+        else if (!available.claude) {
+          const other = (['antigravity', 'fairy'] as AgentId[]).find((a) => available[a])
+          if (other) patch.agent = other
+        }
+      }
+      set(patch)
+    } catch {
+      /* ignore transient IPC failures */
+    }
   },
 
   send(prompt, notePath) {
@@ -156,9 +189,47 @@ export const useAgent = create<AgentState>((set, get) => ({
   },
 }))
 
+const fairyWrites = new Map<string, Set<string>>()
+let syncTimers: ReturnType<typeof setTimeout>[] = []
+
+async function reloadVaultAndDocs(paths: string[]): Promise<void> {
+  if (window.onyx.vault.reload) await window.onyx.vault.reload()
+  const st = useStore.getState()
+  await st.refreshVault()
+  await st.refreshGraph()
+  const touched = new Set(paths.map((p) => p.replace(/^\/+/, '').toLowerCase()))
+  const allOpen = paths.some((p) => !/\.(?:md|markdown|mdx)$/i.test(p))
+  for (const [rel] of st.docs) {
+    if (!allOpen && touched.size > 0 && !touched.has(rel.toLowerCase()) && !touched.has((rel.split('/').pop() ?? '').toLowerCase())) {
+      continue
+    }
+    try {
+      const content = await window.onyx.file.read(rel)
+      const latest = useStore.getState().docs.get(rel)
+      if (!latest || content === latest.content) continue
+      if (!latest.dirty) useStore.getState().setDoc(rel, content, false)
+      else useStore.getState().setStatus(`"${rel}" changed on disk — your unsaved copy is still open`)
+    } catch {
+      /* file may not be synced yet */
+    }
+  }
+}
+
+function syncAfterRemoteWrite(paths: string[]): void {
+  for (const timer of syncTimers) clearTimeout(timer)
+  syncTimers = []
+  void reloadVaultAndDocs(paths)
+  for (const delay of [2500, 7000]) {
+    const timer = setTimeout(() => void reloadVaultAndDocs(paths), delay)
+    syncTimers.push(timer)
+  }
+}
+
 /** Folds one event into the turn it belongs to. */
 export function applyAgentEvent(runId: string, event: AgentEvent): void {
   const st = useAgent.getState()
+  const turnEntry = st.turns.find((t) => t.role === 'agent' && t.id === runId)
+  const isFairy = turnEntry?.role === 'agent' && turnEntry.agent === 'fairy'
   const turns = st.turns.map((t) => {
     if (t.role !== 'agent' || t.id !== runId) return t
     const turn = { ...t, parts: [...t.parts] }
@@ -208,18 +279,32 @@ export function applyAgentEvent(runId: string, event: AgentEvent): void {
     return turn
   })
   const patch: Partial<AgentState> = { turns }
-  if (event.kind === 'session') {
-    const turn = st.turns.find((t) => t.id === runId)
-    if (turn?.role === 'agent') Object.assign(patch, { sessionId: event.id, sessionAgent: turn.agent })
+  if (event.kind === 'session' && turnEntry?.role === 'agent') {
+    Object.assign(patch, { sessionId: event.id, sessionAgent: turnEntry.agent })
   }
-  if (event.kind === 'done' && event.sessionId) {
-    const turn = st.turns.find((t) => t.id === runId)
-    if (turn?.role === 'agent') Object.assign(patch, { sessionId: event.sessionId, sessionAgent: turn.agent })
+  if (event.kind === 'done' && event.sessionId && turnEntry?.role === 'agent') {
+    Object.assign(patch, { sessionId: event.sessionId, sessionAgent: turnEntry.agent })
   }
   if ((event.kind === 'done' || event.kind === 'error') && st.runId === runId) patch.runId = null
   useAgent.setState(patch)
   // A note the agent wrote: pick up the change now rather than at the next poll.
-  if (event.kind === 'tool' && event.writes && event.state === 'done') void useStore.getState().refreshVault()
+  if (event.kind === 'tool' && event.writes && event.state === 'done') {
+    void useStore.getState().refreshVault()
+    if (isFairy && event.summary) {
+      let set = fairyWrites.get(runId)
+      if (!set) fairyWrites.set(runId, (set = new Set()))
+      set.add(event.summary)
+    }
+  }
+  if (event.kind === 'done') {
+    const paths = [...(fairyWrites.get(runId) ?? [])]
+    fairyWrites.delete(runId)
+    if (isFairy && paths.length > 0) syncAfterRemoteWrite(paths)
+  }
+  if (event.kind === 'error') {
+    fairyWrites.delete(runId)
+    if (isFairy) void useAgent.getState().refreshAvailable()
+  }
 }
 
 let listening = false
@@ -229,13 +314,8 @@ export function listenForAgents(): void {
   if (listening) return
   listening = true
   window.onyx.agent.onEvent(applyAgentEvent)
-  void window.onyx.agent.available().then((available) => {
-    useAgent.setState({ available })
-    const preferred = useStore.getState().settings?.agents?.default
-    if (preferred && available[preferred]) useAgent.setState({ agent: preferred })
-    else if (!available.claude) {
-      const other = (['antigravity', 'fairy'] as AgentId[]).find((a) => available[a])
-      if (other) useAgent.setState({ agent: other })
-    }
+  window.addEventListener('focus', () => {
+    if (useAgent.getState().open) void useAgent.getState().refreshAvailable()
   })
+  void useAgent.getState().refreshAvailable()
 }

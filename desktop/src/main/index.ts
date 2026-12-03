@@ -28,7 +28,7 @@ import {
   ONYX_SYSTEM_PROMPT,
   type ChatMessage,
 } from './ai.js'
-import { findAgent, runAgent, stopAgent, stopAllAgents } from './agents.js'
+import { fairyStatus, findAgent, runAgent, stopAgent, stopAllAgents } from './agents.js'
 import { PhoneLink } from './phone-link.js'
 import { syncAgenda } from './agenda.js'
 import * as drive from './drive.js'
@@ -53,7 +53,7 @@ import {
   windowMenu,
   type AppId,
 } from './scribe.js'
-import type { AgentId, AgentRunRequest, AppSettings, BacklinkRef } from '../shared/types.js'
+import type { AgentId, AgentRunRequest, AgentStatus, AppSettings, BacklinkRef } from '../shared/types.js'
 import { graphWithScribe, scribeBacklinks } from './scribe-links.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -580,6 +580,7 @@ function registerIpc(): void {
   // ------------------------------------------------------------ agents
 
   ipcMain.handle('agent:available', () => agentsAvailable())
+  ipcMain.handle('agent:status', () => agentsStatus())
   ipcMain.handle('agent:run', async (_e, req: AgentRunRequest) => {
     if (!vault) {
       send('agent:event', req.runId, { kind: 'error', message: 'Open a vault first.' })
@@ -682,13 +683,21 @@ function registerIpc(): void {
 
 // ------------------------------------------------------------------ boot
 
-/** Which agents can run now. */
-async function agentsAvailable(): Promise<Record<AgentId, boolean>> {
+/** Which agents can run now, plus Fairy's connection reason when unavailable. */
+async function agentsStatus(): Promise<AgentStatus> {
+  const [claude, antigravity, fairy] = await Promise.all([findAgent('claude'), findAgent('antigravity'), fairyStatus()])
   return {
-    claude: Boolean(await findAgent('claude')),
-    antigravity: Boolean(await findAgent('antigravity')),
-    fairy: Boolean(await findAgent('fairy')),
+    available: {
+      claude: Boolean(claude),
+      antigravity: Boolean(antigravity),
+      fairy: fairy.available,
+    },
+    fairy,
   }
+}
+
+async function agentsAvailable(): Promise<Record<AgentId, boolean>> {
+  return (await agentsStatus()).available
 }
 
 /** The vault's notes, most recently edited first, for the agents' context. */
@@ -727,10 +736,12 @@ function startLink(): void {
     stopAgent,
     about: async () => {
       const agents = settings.get().agents
+      const status = await agentsStatus()
       return {
         name: 'Electron',
         vault: vault ? path.basename(vault.root) : '',
-        agents: await agentsAvailable(),
+        agents: status.available,
+        fairyReason: status.fairy.available ? undefined : status.fairy.reason,
         defaultAgent: agents.default,
         allowEdits: agents.allowEdits,
       }

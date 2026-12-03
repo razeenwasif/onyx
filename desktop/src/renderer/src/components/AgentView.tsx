@@ -51,7 +51,7 @@ export function AgentPanel(): JSX.Element {
 }
 
 export function AgentView(): JSX.Element {
-  const { agent, turns, runId, available, sessionId, sessionAgent, setAgent, send, stop, reset } = useAgent()
+  const { agent, turns, runId, available, fairyReason, fairyRemote, sessionId, sessionAgent, setAgent, refreshAvailable, send, stop, reset } = useAgent()
   const notePath = useStore((s) => s.lastNotePath)
   const notes = useStore((s) => s.notes)
   const settings = useStore((s) => s.settings)
@@ -122,7 +122,7 @@ export function AgentView(): JSX.Element {
               className={agent === a.id ? 'is-on' : ''}
               disabled={busy}
               onClick={() => pick(a.id)}
-              title={available && !available[a.id] ? (a.id === 'fairy' ? 'Fairy isn’t running' : `${a.name} isn’t installed`) : a.name}
+              title={available && !available[a.id] ? (a.id === 'fairy' ? (fairyReason ?? 'Fairy isn’t running') : `${a.name} isn’t installed`) : a.name}
             >
               <span className={`agent-dot is-${a.id}`} aria-hidden="true" />
               {a.id === 'claude' ? 'Claude' : a.name}
@@ -149,10 +149,26 @@ export function AgentView(): JSX.Element {
               {agent === 'fairy' ? 'She' : 'It'} reads, searches and {settings?.agents?.allowEdits === false ? 'plans changes to' : 'edits'} your notes
               in <b>{useStore.getState().vault?.name ?? 'the vault'}</b>.{' '}
               {agent === 'fairy'
-                ? 'She works in her sandbox, and anything past it waits for your OK in Fairy. The chat is in her sidebar too.'
+                ? fairyRemote
+                  ? 'She works in her sandbox on your Mac mini, and anything past it waits for your OK in Fairy. The chat is in her sidebar too.'
+                  : 'She works in her sandbox (here or on your paired Mac mini), and anything past it waits for your OK in Fairy. The chat is in her sidebar too.'
                 : 'It can’t run commands.'}
             </p>
-            {missing && <p className="agent-warn">{MISSING[agent]}</p>}
+            {missing && (
+              <p className="agent-warn">
+                {agent === 'fairy' ? (fairyReason ?? MISSING.fairy) : MISSING[agent]}
+                {agent === 'fairy' && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ marginLeft: 10, padding: '2px 10px', fontSize: 12 }}
+                    onClick={() => void refreshAvailable()}
+                  >
+                    Check again
+                  </button>
+                )}
+              </p>
+            )}
             <div className="agent-suggestions">
               {SUGGESTIONS.map((s) => (
                 <button key={s} type="button" disabled={Boolean(missing)} onClick={() => submit(s)}>

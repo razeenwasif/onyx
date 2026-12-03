@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 
-import { PhoneLink, isTailscale, makeCertificate, pinOf, tailscaleAddress } from './phone-link'
+import { PhoneLink, isTailscale, makeCertificate, pinOf, tailscaleAddress, tailscaleEnv, tailscaleName } from './phone-link'
 import type { AgentEvent, AgentRunRequest } from '../shared/types'
 
 const NAME = 'mac.tail1234.ts.net'
@@ -57,6 +57,22 @@ describe('Tailscale', () => {
     const nets = (): any => ({ en0: [{ family: 'IPv4', address: '100.70.0.1' }], utun4: [{ family: 'IPv4', address: '100.80.1.2' }] })
     expect(tailscaleAddress(nets)).toBe('100.80.1.2')
   })
+
+  it('supplies TERM for Tailscale CLI under GUI launches and parses the DNS name', async () => {
+    const empty: NodeJS.ProcessEnv = {}
+    expect(tailscaleEnv(empty)).toEqual({ TERM: 'dumb' })
+    expect(empty.TERM).toBeUndefined()
+    expect(tailscaleEnv({ TERM: 'xterm-256color' })).toEqual({ TERM: 'xterm-256color' })
+
+    const calls: string[] = []
+    const dns = await tailscaleName(async (bin) => {
+      calls.push(bin)
+      if (calls.length === 1) return 'The Tailscale GUI failed to start'
+      return JSON.stringify({ Self: { DNSName: 'mac.tail1234.ts.net.' } })
+    })
+    expect(calls).toHaveLength(2)
+    expect(dns).toBe('mac.tail1234.ts.net')
+  })
 })
 
 describe('the device link', () => {
@@ -66,7 +82,7 @@ describe('the device link', () => {
     link = null
   })
 
-  async function startLink(over: { runAgent?: (req: AgentRunRequest, emit: (e: AgentEvent) => void) => Promise<void>; stopAgent?: (id: string) => void; accepts?: () => boolean } = {}) {
+  async function startLink(over: { runAgent?: (req: AgentRunRequest, emit: (e: AgentEvent) => void) => Promise<void>; stopAgent?: (id: string) => void; accepts?: () => boolean; fairyReason?: string } = {}) {
     const dir = mkdtempSync(path.join(tmpdir(), 'link-'))
     const file = path.join(dir, 'device-link.json')
     const runs: AgentRunRequest[] = []
@@ -84,7 +100,14 @@ describe('the device link', () => {
         await (over.runAgent ?? (async (_r, e) => e({ kind: 'done' })))(req, emit)
       },
       stopAgent: over.stopAgent ?? (() => {}),
-      about: async () => ({ name: 'Electron', vault: 'OnyxVault', agents: { claude: true, antigravity: false, fairy: true }, defaultAgent: 'claude', allowEdits: true }),
+      about: async () => ({
+        name: 'Electron',
+        vault: 'OnyxVault',
+        agents: { claude: true, antigravity: false, fairy: !over.fairyReason },
+        ...(over.fairyReason ? { fairyReason: over.fairyReason } : {}),
+        defaultAgent: 'claude',
+        allowEdits: true,
+      }),
     })
     await link.setEnabled(true)
     const { url } = link.pair()
@@ -127,6 +150,12 @@ describe('the device link', () => {
     expect((await call(port, 'GET', '/v1/settings', { key })).status).toBe(404)
     const about = await call(port, 'GET', '/v1/about', { key })
     expect(about.body).toMatchObject({ vault: 'OnyxVault', agents: { fairy: true } })
+
+    await link?.stop()
+    const down = await startLink({ fairyReason: 'Fairy can’t reach your Mac mini.' })
+    const pairDown = await call(down.port, 'POST', '/v1/pair', { body: { code: down.url.searchParams.get('code'), name: 'Izanami' } })
+    const aboutDown = await call(down.port, 'GET', '/v1/about', { key: pairDown.body.key })
+    expect(aboutDown.body).toMatchObject({ agents: { fairy: false }, fairyReason: 'Fairy can’t reach your Mac mini.' })
   })
 
   it('refuses anything from outside Tailscale outright', async () => {

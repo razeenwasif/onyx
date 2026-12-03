@@ -18,7 +18,9 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import type { AgentEvent, AgentId, AgentRunRequest } from '../shared/types.js'
-import { fairyAvailable, runFairy, stopFairy } from './fairy.js'
+import { probeFairy, runFairy, stopFairy } from './fairy.js'
+
+export { probeFairy as fairyStatus }
 
 // ------------------------------------------------------------ finding them
 
@@ -29,7 +31,7 @@ const BIN: Record<Exclude<AgentId, 'fairy'>, string> = { claude: 'claude', antig
  * shell's PATH, so look in the usual install folders, then ask the shell.
  */
 export async function findAgent(agent: AgentId): Promise<string | null> {
-  if (agent === 'fairy') return fairyAvailable() ? 'fairy' : null
+  if (agent === 'fairy') return (await probeFairy()).available ? 'fairy' : null
   const name = BIN[agent]
   const home = os.homedir()
   const dirs = [path.join(home, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', path.join(home, '.claude', 'local')]

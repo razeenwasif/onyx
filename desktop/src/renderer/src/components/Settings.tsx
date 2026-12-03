@@ -215,8 +215,8 @@ export function Settings(): JSX.Element {
               <p style={{ color: 'var(--fg-dim)', lineHeight: 1.6, marginTop: 0 }}>
                 Claude Code, Antigravity and Fairy work on the vault from the Agent pane (⇧⌘J). Claude Code and
                 Antigravity use your own sign-in to each; they can read, search and edit notes, and can’t run
-                commands. Fairy runs on this Mac with her own provider, sandbox and approvals; her chats are in her
-                sidebar.
+                commands. Fairy runs with her own provider, sandbox and approvals (on this Mac or on your paired Mac
+                mini, in her copy of the vault); her chats are in her sidebar.
               </p>
               <Setting name="Start with" desc="The agent a new conversation uses.">
                 <select

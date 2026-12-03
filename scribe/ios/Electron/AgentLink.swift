@@ -117,13 +117,14 @@ struct AgentTurn: Identifiable, Equatable {
     var notePath: String?
     var parts: [AgentPart] = []
     var running = false
+    var thinking = false
     var error: String?
     var costUsd: Double?
     var denied: [String]?
     var waiting: [(id: String, title: String)] = []
 
     static func == (a: AgentTurn, b: AgentTurn) -> Bool {
-        a.id == b.id && a.parts == b.parts && a.running == b.running && a.error == b.error && a.waiting.map(\.id) == b.waiting.map(\.id)
+        a.id == b.id && a.parts == b.parts && a.running == b.running && a.thinking == b.thinking && a.error == b.error && a.waiting.map(\.id) == b.waiting.map(\.id)
     }
 }
 
@@ -132,6 +133,7 @@ struct AgentAbout: Decodable {
     var name: String
     var vault: String
     var agents: [String: Bool]
+    var fairyReason: String?
     var defaultAgent: String
     var allowEdits: Bool
 }
@@ -364,6 +366,8 @@ final class AgentLink {
         switch event.kind {
         case "session":
             if let id = event.id { sessionId = id; sessionAgent = turn.agent }
+        case "thinking":
+            turn.thinking = true
         case "text":
             let delta = event.delta ?? ""
             if event.replace == true {
@@ -374,6 +378,7 @@ final class AgentLink {
             } else {
                 turn.parts.append(.text(delta))
             }
+            turn.thinking = false
         case "tool":
             let step = AgentStep(id: event.id ?? UUID().uuidString, name: event.name ?? "", summary: event.summary ?? "",
                                  state: event.state ?? "done", detail: event.detail, writes: event.writes ?? false)
@@ -382,6 +387,7 @@ final class AgentLink {
             } else {
                 turn.parts.append(.step(step))
             }
+            turn.thinking = false
         case "approval":
             let id = event.id ?? ""
             turn.waiting.removeAll { $0.id == id }
@@ -389,6 +395,7 @@ final class AgentLink {
         case "done":
             if let id = event.sessionId { sessionId = id; sessionAgent = turn.agent }
             turn.running = false
+            turn.thinking = false
             turn.waiting = []
             turn.error = event.error
             turn.costUsd = event.costUsd
@@ -397,6 +404,7 @@ final class AgentLink {
             return true
         case "error":
             turn.running = false
+            turn.thinking = false
             turn.waiting = []
             turn.error = event.message ?? "The agent stopped."
             runId = nil
@@ -410,6 +418,7 @@ final class AgentLink {
         runId = nil
         guard turns.indices.contains(index) else { return }
         turns[index].running = false
+        turns[index].thinking = false
         turns[index].waiting = []
         turns[index].error = error
     }

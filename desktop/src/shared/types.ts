@@ -238,6 +238,20 @@ export interface DriveFile {
 /** The agents Electron can run on the vault (main/agents.ts, main/fairy.ts). */
 export type AgentId = 'claude' | 'antigravity' | 'fairy'
 
+export interface FairyStatus {
+  available: boolean
+  remote?: boolean
+  link?: string
+  reason?: string
+  name?: string
+  provider?: string
+}
+
+export interface AgentStatus {
+  available: Record<AgentId, boolean>
+  fairy: FairyStatus
+}
+
 export interface AgentSettings {
   /** The agent a new conversation starts with. */
   default: AgentId
